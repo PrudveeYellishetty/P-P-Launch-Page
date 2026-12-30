@@ -102,14 +102,58 @@ $('#task-history').onclick=()=>{showCompleted=!showCompleted;renderTasks();toast
 
 
 // resources.js
-let filter='all';
-function openPin(pin){if(pin.url){window.open(pin.url,'_blank','noopener,noreferrer');return;}if(pin.kind==='image'){modal(pin.title,el('img',{class:'image-preview',src:pin.sample?'assets/inspiration.svg':pin.data,alt:pin.title}));return;}if(pin.data){const [prefix,encoded]=pin.data.split(',');const mime=prefix.slice(5,prefix.indexOf(';'));const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:mime}));const a=el('a',{href:url,download:pin.filename||pin.title});a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}modal(pin.title,el('p',{class:'help'},pin.body||'This sample card shows where your saved files and links will appear. Use “Pin anything” to add your own.'));}
+
+function openPin(pin){if(pin.url){window.open(pin.url,'_blank','noopener,noreferrer');return;}if(pin.kind==='image'){showPreview(pin,el('img',{class:'image-preview',src:pin.sample?'assets/inspiration.svg':pin.data,alt:pin.title}));return;}if(pin.data){const [prefix,encoded]=pin.data.split(',');const mime=prefix.slice(5,prefix.indexOf(';'));const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:mime}));const a=el('a',{href:url,download:pin.filename||pin.title});a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}showPreview(pin,el('p',{class:'help'},pin.body||'Your saved files and links will appear here. Use “Pin anything” to add your own.'));}
 function addPin(){const title=input('',{required:true,maxlength:200,placeholder:'Give it a name'});const url=input('',{type:'url',placeholder:'https://…'});const kind=el('select',{},el('option',{value:'link'},'Link / written note'),el('option',{value:'video'},'Video'),el('option',{value:'image'},'Image'),el('option',{value:'file'},'File'));const file=input('',{type:'file',accept:'image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain'});const caption=el('textarea',{maxlength:4000,placeholder:'Why are you saving this?'});const form=el('form',{},field('Title',title),field('Type',kind),field('Link (optional)',url),field('Or upload an image, PDF or text file',file),el('p',{class:'help'},'Up to 1 MB per file. Shared storage uploads files privately when connected.'),field('Caption / note',caption),el('div',{class:'form-actions'},button('Cancel',close),el('button',{type:'submit',class:'primary'},'Pin it')));
  form.onsubmit=async e=>{e.preventDefault();if(!title.value.trim())return title.focus();if(url.value&&!safeUrl(url.value))return toast('Use an https:// or http:// link.');const upload=file.files[0];if(!url.value&&!upload&&!caption.value.trim())return toast('Add a link, a file, or a written note.');if(kind.value==='video'&&!url.value)return toast('Add a video link.');if(kind.value==='image'&&!upload&&!url.value)return toast('Add an image file or link.');let data='',filename='',resolved=kind.value;
  if(upload){if(upload.size>1000000)return toast('Choose a file smaller than 1 MB.');if(!['image/png','image/jpeg','image/webp','image/gif','application/pdf','text/plain'].includes(upload.type))return toast('Use PNG, JPEG, WebP, GIF, PDF or a text file.');try{data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(upload);});}catch{return toast('The file could not be read. Please try again.');}filename=upload.name;resolved=upload.type.startsWith('image/')?'image':'file';}
  if(commit(()=>update(s=>s.pins.unshift({id:uid(),title:title.value.trim(),kind:resolved,url:url.value.trim(),data,filename,body:caption.value,owner:s.person,sample:false})))){close();toast('Pinned for later.');}};modal('Save something for us',form);}
-function renderPins(){const items=state.pins.filter(p=>filter==='all'||(filter==='link'?['link','file'].includes(p.kind):p.kind===filter));$('#pins').replaceChildren(...items.map(p=>{const open=button('',()=>openPin(p),'pin-link');open.setAttribute('aria-label','Open '+p.title);if(p.kind==='video')open.append(el('div',{class:'pin-cover video-cover'},el('span',{},'▶'),p.sample?'lo   mid   hi':'Watch video ↗'));else if(p.kind==='image'){const img=el('img',{class:'pin-cover',src:p.sample?'assets/inspiration.svg':p.data||p.url,alt:p.title,loading:'lazy',referrerpolicy:'no-referrer'});img.onerror=()=>{img.replaceWith(el('div',{class:'pin-cover video-cover'},'Image unavailable'));};open.append(img);}else open.append(el('img',{src:'assets/document.svg',width:25,height:25,alt:''}));open.append(el('p',{class:'pin-title'},p.title));if(p.sample&&p.id==='pin-3')open.append(el('p',{class:'pin-caption'},p.body));else open.append(el('p',{class:'pin-meta'},`${p.kind[0].toUpperCase()+p.kind.slice(1)} · ${p.owner}`));const del=button('×',()=>confirmAction('Remove this pin?','Remove this resource from your workspace? This also syncs to your friend when connected.',()=>update(s=>s.pins=s.pins.filter(x=>x.id!==p.id))),'pin-delete');del.setAttribute('aria-label','Remove '+p.title);return el('article',{class:'pin '+p.kind+'-pin'},open,del);}));if(!items.length)$('#pins').append(el('p',{class:'empty'},'A little space for something useful. Pin a resource to keep it here.'));}
-$('#filters').onclick=e=>{const b=e.target.closest('[data-filter]');if(!b)return;filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});renderPins();};
+
+const categories={all:'All',video:'Videos',image:'Images',link:'Links & files'};
+let filter='all';
+function showPreview(pin,content){
+  modal(pin.title,el('div',{},content,button('← Back to saved items',showSaved,'saved-back')));
+}
+function removePin(pin){
+  modal('Remove this pin?',el('div',{},
+    el('p',{class:'help'},'Remove “'+pin.title+'” from your workspace? This also syncs to your friend when connected.'),
+    el('div',{class:'form-actions'},button('Cancel',showSaved),button('Delete',()=>{
+      if(commit(()=>update(s=>s.pins=s.pins.filter(p=>p.id!==pin.id))))showSaved();
+    },'danger'))));
+}
+function savedRow(pin){
+  const type={video:'Video',image:'Image',file:'File',link:pin.url?'Link':'Note'}[pin.kind];
+  const open=button('',()=>openPin(pin),'saved-open');
+  open.append(el('span',{},pin.title),el('small',{},type+' · '+pin.owner));
+  const remove=button('×',()=>removePin(pin),'saved-remove');
+  remove.setAttribute('aria-label','Remove '+pin.title);
+  return el('li',{},open,remove);
+}
+function renderPins(){
+  const count=state.pins.length;
+  $('#view-saved').textContent='View '+count+' saved '+(count===1?'item':'items')+'  →';
+  const list=$('#pins');
+  if(!list||!$('#modal').open)return;
+  const items=state.pins.filter(p=>filter==='all'||p.kind===filter||(filter==='link'&&p.kind==='file'));
+  list.replaceChildren(...items.map(savedRow));
+  if(!items.length)list.append(el('li',{class:'empty'},count?'No items in this category.':'No saved items yet. Use “Pin anything” to add one.'));
+}
+function showSaved(){
+  const filters=el('div',{id:'filters',role:'group','aria-label':'Filter resources'});
+  for(const [key,label] of Object.entries(categories)){
+    const tab=button(label,()=>{
+      filter=key;
+      for(const item of filters.children)item.setAttribute('aria-pressed',String(item===tab));
+      renderPins();
+      $('#pins').scrollTop=0;
+    });
+    tab.setAttribute('aria-pressed',String(filter===key));
+    filters.append(tab);
+  }
+  modal('Saved for us',el('div',{},filters,el('ul',{id:'pins','aria-label':'Saved items'})));
+  renderPins();
+}
+$('#open-saved').onclick=$('#view-saved').onclick=()=>{filter='all';showSaved();};
 
 
 // sync.js
@@ -280,8 +324,39 @@ function resize(){renderNotes();}
 window.addEventListener('resize',resize);
 function renderCountdown(){const date=state.examDate||'2027-02-01';const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const days=Math.ceil((Date.parse(date+'T00:00:00+05:30')-Date.parse(today+'T00:00:00+05:30'))/86400000);$('#days').textContent=Math.max(0,days);$('#edit-date').textContent=(days<0?'Target passed · ':days===0?'Today · ':'')+new Date(date+'T12:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})+' · Edit ↗';}
 function editDate(){const date=input(state.examDate,{type:'date',required:true});const form=el('form',{},el('p',{class:'help'},'Your preparation deadline is 1 February 2027. The countdown uses India time; this is your study target, not the official exam date.'),field('GATE target date',date),el('button',{type:'submit',class:'primary'},'Save date'));form.onsubmit=e=>{e.preventDefault();if(commit(()=>update(s=>s.examDate=date.value)))close();};modal('Your GATE countdown',form);}
-function renderDock(){const colors=['#eef1e6','#dde7d3','#f9e7a0','#f4ceb7'];$('#dock').replaceChildren(...state.shortcuts.map((a,i)=>{const icon=el('span',{class:'app-icon',style:'background:'+a.color},a.symbol);const link=el('a',{href:a.url,target:'_blank',rel:'noopener noreferrer'},icon,el('span',{},a.title));const del=button('×',()=>confirmAction('Remove shortcut?','Remove '+a.title+' from your toolbox?',()=>update(s=>s.shortcuts=s.shortcuts.filter(x=>x.id!==a.id))),'remove-shortcut');del.setAttribute('aria-label','Remove shortcut '+a.title);return el('div',{class:'shortcut'},link,del);}));}
-function addShortcut(){const title=input('',{required:true,maxlength:30});const url=input('',{type:'url',required:true,placeholder:'https://…'});const symbol=input('↗',{required:true,maxlength:8});const form=el('form',{},field('App name',title),field('URL',url),field('Symbol or initials',symbol),el('button',{class:'primary',type:'submit'},'Add shortcut'));form.onsubmit=e=>{e.preventDefault();if(!title.value.trim())return title.focus();if(!safeUrl(url.value))return toast('Use an https:// or http:// link.');if(commit(()=>update(s=>s.shortcuts.push({id:uid(),title:title.value.trim(),url:safeUrl(url.value),symbol:symbol.value,color:'#dde7d3'}))))close();};modal('Your toolbox',form);}
+function shortcutIcon(shortcut){
+  const host=new URL(shortcut.url).hostname;
+  const fallback=shortcut.symbol && shortcut.symbol!=='↗' ? shortcut.symbol : Array.from(shortcut.title.trim())[0]?.toUpperCase() || '?';
+  const icon=el('span',{class:'app-icon',style:'background:'+shortcut.color,'aria-hidden':'true'},fallback);
+  const oneDrive=host==='1drv.ms'||host==='onedrive.live.com'||host==='onedrive.com'||host.endsWith('.onedrive.com')||host.endsWith('-my.sharepoint.com');
+  const img=el('img',{alt:'',width:26,height:26,referrerpolicy:'no-referrer'});
+  img.onload=()=>icon.replaceChildren(img);
+  // Keep the fallback visible while loading and if the site has no favicon.
+  img.src=oneDrive?'assets/onedrive.svg':'https://'+host+'/favicon.ico';
+  return icon;
+}
+function renderDock(){
+  $('#dock').replaceChildren(...state.shortcuts.map(a=>{
+    const link=el('a',{href:a.url,target:'_blank',rel:'noopener noreferrer'},shortcutIcon(a),el('span',{},a.title));
+    const del=button('×',()=>confirmAction('Remove shortcut?','Remove '+a.title+' from your toolbox?',()=>update(s=>s.shortcuts=s.shortcuts.filter(x=>x.id!==a.id))),'remove-shortcut');
+    del.setAttribute('aria-label','Remove shortcut '+a.title);
+    return el('div',{class:'shortcut'},link,del);
+  }));
+}
+function addShortcut(){
+  const title=input('',{required:true,maxlength:30});
+  const url=input('',{type:'url',required:true,placeholder:'https://…'});
+  const form=el('form',{},field('App name',title),field('URL',url),el('button',{class:'primary',type:'submit'},'Add shortcut'));
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const name=title.value.trim();
+    if(!name)return title.focus();
+    const href=safeUrl(url.value);
+    if(!href)return toast('Use an https:// or http:// link.');
+    if(commit(()=>update(s=>s.shortcuts.push({id:uid(),title:name,url:href,symbol:'',color:'#dde7d3'}))))close();
+  };
+  modal('Your toolbox',form);
+}
 const timeLabel=m=>m.sample?'11:02':new Date(m.time).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
 function renderMessage(){const m=state.messages.at(-1);$('#latest-message').replaceChildren(...(m?[el('small',{},m.owner+' · '+timeLabel(m)),el('p',{},m.text)]:[el('small',{},'A space for both of you'),el('p',{},'Leave the first message.')]));$('#message-input').setAttribute('aria-label','Message as '+messageAuthor());}
 function history(){modal('Between us',el('div',{},el('p',{class:'help'},'Message history. Export a copy whenever you want to keep a file.'),el('div',{class:'modal-buttons'},button('Export messages',()=>download('p-and-p-messages.json',JSON.stringify({version:1,messages:state.messages},null,2))),button('Import messages',importMessages)),...state.messages.slice().reverse().map(m=>el('article',{class:'message-item'},el('small',{},m.owner+' · '+timeLabel(m)+(m.sample?' · sample':'')),el('p',{},m.text)))));}
